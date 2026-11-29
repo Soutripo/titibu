@@ -407,10 +407,26 @@ function infoStart(){ infoWatch(); setInterval(infoWatch,1000); }
    臨時列車と同じ考え方: 見る側は全員、入れる側は管理者だけ(保存の窓口 fput は、サーバーが管理者を確認します)。
    同期の対象は「今日のダイヤ(平日/休日)」の編成だけです。もう一方のダイヤの入力は、この端末だけに残ります。
    反映は運行図表の __chichibu.applyFormations を使います(図表側で取り込み直後の内容を「保存済み」として扱うため、
-   名前つき保存セットの「未保存」判定には混ざりません)。 */
+   名前つき保存セットの「未保存」判定には混ざりません)。
+   編成の「今日」は翌日1:00で切り替わります(その日の編成は翌日1時に全部消す、という約束)。
+   端末に残っている編成には持ち主の日付(owner)を付け、今日のものでなければサーバー反映の前に空にします。
+   これをしないと、前日の編成が今日のものとして表示され、勘違いの元になります。 */
 const FM_POLL_MS=5*60*1000, FM_CHECK_MS=20*1000, FM_WATCH_MS=3*1000;
 const FM={sig:null,localSig:null,last:0,busy:false,pushOk:true,started:false,api:null,date:null,ready:false};
 const fmSig=(day,forms)=>day+'|'+JSON.stringify(forms||{});
+/* 編成の営業日: 1:00までは前日扱い(運行図表の gyToday() とは別に、編成だけ1時切り替え) */
+const fmDayStr=()=>{ const t=new Date(); if(t.getHours()<1) t.setDate(t.getDate()-1); const z=n=>String(n).padStart(2,'0'); return t.getFullYear()+'-'+z(t.getMonth()+1)+'-'+z(t.getDate()); };
+const FM_OWNER_KEY='chichibuFormations_owner_v1';
+function fmOwner(){ try{ const v=JSON.parse(localStorage.getItem(FM_OWNER_KEY)||'{}'); return (v&&typeof v==='object')?v:{}; }catch(_){ return {}; } }
+function fmSetOwner(day,date){ try{ const o=fmOwner(); o[day]=date; localStorage.setItem(FM_OWNER_KEY,JSON.stringify(o)); }catch(_){} }
+/* 端末の編成が今日のものでなければ(前日以前の残りなら)空にする。
+   呼ぶのは fetch に成功したときだけ: 通信失敗を「サーバーに記録がない」と取り違えて消すことはしない。 */
+function fmDropStaleLocal(day){
+  const today=fmDayStr();
+  if(fmOwner()[day]===today) return;
+  try{ FM.api.applyFormations({},day); }catch(e){ console.warn(e); }
+  fmSetOwner(day,today);
+}
 function fmToast(msg){
   const t=document.getElementById('toast'); if(!t) return;
   t.textContent=msg; t.classList.add('on'); setTimeout(()=>t.classList.remove('on'),2200);
@@ -418,7 +434,7 @@ function fmToast(msg){
 async function fmFetch(){
   const c=EX.ctx;
   if(!c||!c.tok||!c.url){ const x=new Error('no token'); x.net=true; throw x; }
-  const r=await fetch(c.url,{method:'POST',body:JSON.stringify({a:'fget',tok:c.tok,dev:c.dev,d:todayStr()}),redirect:'follow',cache:'no-store'});
+  const r=await fetch(c.url,{method:'POST',body:JSON.stringify({a:'fget',tok:c.tok,dev:c.dev,d:fmDayStr()}),redirect:'follow',cache:'no-store'});
   if(!r.ok){ const x=new Error('http '+r.status); x.net=true; throw x; }
   const res=await r.json();
   if(res&&res.tok) c.tok=res.tok;
@@ -445,16 +461,20 @@ async function fmSync(initial){
   try{
     const res=await fmFetch();
     FM.last=Date.now();
-    const loc=fmLocal(); if(!loc) return;
-    if(res.date!==todayStr()) return;                          // 日付がずれた応答は使わない
+    let loc=fmLocal(); if(!loc) return;
+    if(res.date!==fmDayStr()) return;                          // 日付がずれた応答は使わない
     if(res.day&&res.day!==loc.day) return;                     // 今日のダイヤと違う日の記録は反映しない
     const serverSig=res.day?fmSig(loc.day,res.forms||{}):null; // null = サーバーに今日の記録がない
-    const localSig=fmSig(loc.day,loc.forms);
+    let localSig=fmSig(loc.day,loc.forms);
     if(initial||!FM.ready){
-      /* 起動時と日付が変わったとき: サーバーに記録があれば、それを正として反映する。
-         記録がない日は、端末の入力をそのまま使う(消したり送ったりしない)。
+      /* 起動時と日付が変わったとき: まず、端末に残っている編成が今日のものかを確認する。
+         前日以前のものなら空にしてから、サーバーの記録(あれば)を反映する。
+         サーバーに記録がない日は、空のまま始める(前日の編成を引き継がない)。
          初回の取り込みが成功するまでは、通常の同期でもこの分岐に入る。
          (取り込み前に端末の状態を送ると、空の内容でサーバーの記録を上書きしてしまうため) */
+      fmDropStaleLocal(loc.day);
+      loc=fmLocal(); if(!loc) return;
+      localSig=fmSig(loc.day,loc.forms);
       if(serverSig!==null&&serverSig!==localSig){ FM.api.applyFormations(res.forms||{},loc.day); fmToast('今日の編成をサーバーから読み込みました'); FM.localSig=serverSig; }
       else FM.localSig=localSig;
       FM.sig=serverSig;
@@ -490,10 +510,10 @@ function fmStart(){
   const init=()=>{
     try{ const w=fd.contentWindow, api=w&&w.__chichibu; if(!api||typeof api.applyFormations!=='function') return; FM.api=api; }
     catch(e){ console.warn(e); return; }                       // 図表が古い(編成APIがない)ときは、何もしない
-    FM.date=todayStr();
+    FM.date=fmDayStr();
     fmSync(true);
     const tick=()=>{
-      if(FM.date!==todayStr()){ FM.date=todayStr(); FM.sig=null; fmSync(true); }
+      if(FM.date!==fmDayStr()){ FM.date=fmDayStr(); FM.sig=null; fmSync(true); }
       else if(Date.now()-FM.last>=FM_POLL_MS) fmSync(false);
     };
     setInterval(tick,FM_CHECK_MS);
