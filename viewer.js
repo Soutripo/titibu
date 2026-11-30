@@ -131,17 +131,18 @@ function boot(){
     }
   };
 
-  /* ---- 運行情報(GAS)を親ページで5秒ごとに取得し、在線モニターへ渡す ---- */
-  const INFO_URL="https://script.google.com/macros/s/AKfycbzppnJVY5L-J3podbqMBXnzwhldt8VomTCE_f1y91hfMYXH88rSo7sWrYDVz0crxDwN/exec";
+  /* ---- 運行情報(GAS)を親ページで1分ごとに取得し、在線モニターと運行図表へ渡す ---- */
+  const INFO_URL="https://script.google.com/macros/s/AKfycbzpRMIwhGJtoYNdmVM6cTIvKdapyTkx94b5kn0xaUn5Nsc-7NQ7T21eUEp4I6v7enzF/exec";
   async function pollInfo(){
     try{
       const r=await fetch(INFO_URL,{cache:'no-store'});
       const data=await r.json();
       window.__trainInfo={data:data,at:Date.now()};
       try{ fm.contentWindow&&fm.contentWindow.dispatchEvent(new Event('traininfo-changed')); }catch(_){}
+      try{ fd.contentWindow&&fd.contentWindow.dispatchEvent(new Event('traininfo-changed')); }catch(_){}
     }catch(err){ console.error('運行情報の取得に失敗しました:',err); }
   }
-  pollInfo(); setInterval(pollInfo,5000);
+  pollInfo(); setInterval(pollInfo,60000);
 
   /* ---- 画面の切り替え: 4回タップ(もう一方の画面へ)/ 予備: 三本指で大きく横にスワイプ ---- */
   const NAMES={d:'運行図表',m:'在線モニター'};
@@ -165,7 +166,7 @@ function boot(){
   }
   function go(which){ if(which!==cur) show(which); else toast(which==='m'?'これ以上右はありません':'これ以上左はありません'); }
 
-  function attachSwipe(win){
+  function attachSwipe(win,isDiagram){
     let g=null;
     const cen=ts=>{ let x=0,y=0; for(const t of ts){ x+=t.clientX; y+=t.clientY; } return {x:x/ts.length,y:y/ts.length}; };
     win.addEventListener('touchstart',e=>{
@@ -191,6 +192,8 @@ function boot(){
     win.addEventListener('touchstart',e=>{
       if(e.touches.length!==1){ TAP.ok=false; TAP.n=0; return; }
       const t=e.touches[0];
+      /* 図表の駅名欄(#left)のタップは切り替えに数えない。物差しの3回タップの続きで切り替わってしまうのを防ぐ */
+      if(isDiagram){ const tgt=e.target; if(tgt&&tgt.closest&&tgt.closest('#left')){ TAP.ok=false; TAP.n=0; return; } }
       TAP.ok=true; TAP.sx=t.clientX; TAP.sy=t.clientY; TAP.st=Date.now();
       if(TAP.n>0 && (TAP.st-TAP.last>TAP_GAP || Math.hypot(t.clientX-TAP.x,t.clientY-TAP.y)>TAP_AREA)) TAP.n=0;
     },{capture:true,passive:true});
@@ -230,7 +233,7 @@ function boot(){
   let started=false;
   fd.addEventListener('load',()=>{
     if(started) return; started=true;
-    attachSwipe(fd.contentWindow);
+    attachSwipe(fd.contentWindow,true);
     const api=fd.contentWindow.__chichibu;
     if(!api){ const e=document.getElementById('err'); e.style.display='block'; e.textContent='運行図表の読み込みに失敗しました。'; return; }
     window.__SCHEDULES=buildSchedules(api);
