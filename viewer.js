@@ -223,10 +223,9 @@ function boot(){
     },true);
   }
   attachSwipe(window);
-  /* モニターの「臨時列車」ボタンから呼ばれる: 運行図表に切り替えて入力フォームを開く */
+  /* モニターの「臨時列車」ボタンから呼ばれる: 運行図表に切り替える(入力フォームは廃止し、登録は admin.html で行う) */
   window.__openExtra=function(){
     show('d');
-    try{ const b=fd.contentWindow.document.getElementById('b-extra'); if(b) b.click(); }catch(_){}
   };
 
   /* ---- 起動: 先に運行図表を読み込み、そのデータからモニターを起動 ---- */
